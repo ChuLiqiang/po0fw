@@ -16,7 +16,7 @@ po0 加白只是一个 POST 请求，iOS 自带的「快捷指令」就能做：
 
 1. 打开「快捷指令」App → 新建快捷指令
 2. 添加操作：`获取 URL 内容`
-   - URL：`https://124.221.69.228/api/firewall/pgnfw_你的token/add`
+   - URL：`https://43.142.1.200/api/firewall/pgnfw_你的token/add`
    - 展开选项：方法选 **POST**
 3. 命名为 `po0加白`，完成
 

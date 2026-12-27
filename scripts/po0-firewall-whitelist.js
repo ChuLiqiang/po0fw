@@ -13,7 +13,10 @@
 
 var INLINE_TOKENS = "";
 
-var API_BASE = "https://124.221.69.228/api/firewall/"; // + <token> + "/add"
+var API_BASES = [
+  "https://43.142.1.200/api/firewall/",
+  "https://124.221.69.228/api/firewall/",
+];
 var STORE_PREFIX = "po0_fw_";
 var TOKENS_KEY = "po0fw_tokens";
 var HIST_WINDOW_MS = 24 * 3600 * 1000; // 📶 标记的记账窗口
@@ -47,7 +50,7 @@ var REQUEST_TIMEOUT = null;
 // Loon 60 秒内最多两轮各三次请求，预留退避时间。
 if (isLoon) REQUEST_TIMEOUT = 7500;
 else if (isQX) REQUEST_TIMEOUT = 15000;
-else if (isSurgeFamily) REQUEST_TIMEOUT = 15;
+else if (isSurgeFamily) REQUEST_TIMEOUT = 7; // 两轮各三次请求和退避都要在 60 秒内完成
 
 function storeRead(key) {
   if (isQX) return $prefs.valueForKey(key);
@@ -124,7 +127,7 @@ var HTTP_RETRY_DELAY_MS = 1500;
 // 服务端瞬时异常也值得重试：po0 API 偶发返回裸 400（body 仅 "Error"）/ 5xx，
 // 几秒后同一 token 即成功。规范 JSON 错误（如 token 无效 {"code":400,...}）不重试。
 function isRetryableServerError(r) {
-  if (!r || !r.status) return false;
+  if (!r.status) return true; // 部分客户端超时回调没有 error，也没有 HTTP 状态码
   if (r.status >= 500) return true;
   if (r.status >= 200 && r.status < 300) return false;
   if (r.status === 403) return false; // 槽位冲突，重试无意义
@@ -136,13 +139,11 @@ function isRetryableServerError(r) {
   }
 }
 
-// 只有 Loon 插件同时声明了两个地址的直连规则。
-var apiBases = isLoon ? ["https://43.142.1.200/api/firewall/", API_BASE] : [API_BASE];
-
 function httpRequest(method, path, opts, attempt) {
   attempt = attempt || 1;
-  opts.url = apiBases[(attempt - 1) % apiBases.length] + path;
-  return httpRequestOnce(method, opts).then(function (r) {
+  var request = Object.assign({}, opts);
+  request.url = API_BASES[(attempt - 1) % API_BASES.length] + path;
+  return httpRequestOnce(method, request).then(function (r) {
     if (!r.error && !isRetryableServerError(r)) return r;
     if (attempt >= HTTP_RETRY) {
       if (r.error) r.error = r.error + "（已重试 " + HTTP_RETRY + " 次）";

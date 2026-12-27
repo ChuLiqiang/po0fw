@@ -7,12 +7,17 @@ po0 防火墙自动加白 —— PC（Linux / macOS / Windows）、安卓 Termux
 ## 原理
 
 - 每 10 分钟（+ 网络切换事件）向 po0 官方 **IP 直连端点**发起加白：
-  `POST https://124.221.69.228/api/firewall/<token>/add`
+  `POST https://43.142.1.200/api/firewall/<token>/add`
 - 服务端按请求来源 IP 自动识别 `/24` 网段并**幂等**加白（已在白名单则不占新坑、不推进 FIFO 淘汰）
-- 客户端无需自行探测出口 IP，也**无需配置任何代理分流规则**（IP 直连不经 DNS/域名分流）
+- 共享 JS 脚本先 GET 查询，已放行且槽位匹配时静默跳过 POST。Egern、Shell 和 Windows 沿用上游的幂等 POST。
 - 支持 `@槽位` 固定坑位；多台 po0 机器 token 用英文逗号分割
 
-> 提示：若设备跑了 TUN 全局代理，建议加一条 `IP-CIDR,124.221.69.228/32,DIRECT,no-resolve` 保证加白请求直连。
+> 首选 `43.142.1.200`，临时故障时回退到 `124.221.69.228`。使用 TUN 或透明代理时请确保两个地址均直连。
+
+```ini
+IP-CIDR,43.142.1.200/32,DIRECT,no-resolve
+IP-CIDR,124.221.69.228/32,DIRECT,no-resolve
+```
 
 Token 在 po0 控制台机器详情页「防火墙」卡片获取，形如 `pgnfw_...`。**token 即加白凭证，请勿公开分享。**
 
@@ -49,7 +54,7 @@ Surge / Loon / Stash / Quantumult X / Shadowrocket / Egern 六客户端脚本模
 ### Linux / macOS / 安卓 Termux
 
 ```sh
-curl -sSL https://raw.githubusercontent.com/w0ven/po0fw/main/install-linux.sh | PO0FW_TOKENS="pgnfw_你的token" sh
+curl -sSL https://raw.githubusercontent.com/ChuLiqiang/po0fw/main/install-linux.sh | PO0FW_TOKENS="pgnfw_你的token" sh
 ```
 
 - Linux(root)：装为 systemd timer（`po0fw.timer`，每 10 分钟）
@@ -59,7 +64,7 @@ curl -sSL https://raw.githubusercontent.com/w0ven/po0fw/main/install-linux.sh | 
 ### OpenWrt / Kwrt 软路由
 
 ```sh
-curl -sSL https://raw.githubusercontent.com/w0ven/po0fw/main/openwrt/install-openwrt.sh -o /tmp/i.sh
+curl -sSL https://raw.githubusercontent.com/ChuLiqiang/po0fw/main/openwrt/install-openwrt.sh -o /tmp/i.sh
 PO0FW_TOKENS="pgnfw_你的token" sh /tmp/i.sh
 ```
 
@@ -70,7 +75,7 @@ PO0FW_TOKENS="pgnfw_你的token" sh /tmp/i.sh
 管理员 PowerShell：
 
 ```powershell
-irm https://raw.githubusercontent.com/w0ven/po0fw/main/windows/install-windows.ps1 -OutFile i.ps1
+irm https://raw.githubusercontent.com/ChuLiqiang/po0fw/main/windows/install-windows.ps1 -OutFile i.ps1
 powershell -ExecutionPolicy Bypass -File i.ps1 -Tokens "pgnfw_你的token"
 ```
 
@@ -96,7 +101,7 @@ po0fw pgnfw_xxx,pgnfw_yyy@0    # 临时指定 token；@0 = 固定 0 号槽位
 
 ## FAQ
 
-**走代理会把代理 IP 加白吗？** 加白请求直连官方 IP `124.221.69.228`，普通域名分流代理不会劫持它；仅 TUN/透明代理全局接管时需加一条 `IP-CIDR,124.221.69.228/32,DIRECT,no-resolve`。
+**走代理会把代理 IP 加白吗？** 会，请同时检查主备 IP 的直连规则。
 
 **IPv6？** po0 防火墙按 IPv4 /24 加白，脚本强制 `-4`。
 

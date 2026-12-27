@@ -42,7 +42,7 @@ else if (typeof $notification !== "undefined") $notification.post(title, "", bod
 // 再测一次真实出网（走模块里的 DIRECT 规则）
 if (typeof $httpClient !== "undefined") {
   $httpClient.post(
-    { url: "https://124.221.69.228/api/firewall/ping_test/add", timeout: 10, body: "" },
+    { url: "https://43.142.1.200/api/firewall/ping_test/add", timeout: 10, body: "" },
     function (error, response, data) {
       var line = error
         ? "HTTP ❌ " + String(error)
