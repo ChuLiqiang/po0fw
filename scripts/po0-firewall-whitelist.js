@@ -44,7 +44,9 @@ var isSurgeFamily =
 // 写死 15 会让 Loon 只等 15 毫秒 → 必然超时 → 回调 error=null → 通知里显示 "(null)"。
 // 无法判定时干脆不传 timeout，交给模块声明的 timeout=60 兜底，避免再踩单位坑。
 var REQUEST_TIMEOUT = null;
-if (isLoon || isQX) REQUEST_TIMEOUT = 15000;
+// Loon 60 秒内最多两轮各三次请求，预留退避时间。
+if (isLoon) REQUEST_TIMEOUT = 7500;
+else if (isQX) REQUEST_TIMEOUT = 15000;
 else if (isSurgeFamily) REQUEST_TIMEOUT = 15;
 
 function storeRead(key) {
@@ -134,8 +136,12 @@ function isRetryableServerError(r) {
   }
 }
 
-function httpRequest(method, opts, attempt) {
+// 只有 Loon 插件同时声明了两个地址的直连规则。
+var apiBases = isLoon ? ["https://43.142.1.200/api/firewall/", API_BASE] : [API_BASE];
+
+function httpRequest(method, path, opts, attempt) {
   attempt = attempt || 1;
+  opts.url = apiBases[(attempt - 1) % apiBases.length] + path;
   return httpRequestOnce(method, opts).then(function (r) {
     if (!r.error && !isRetryableServerError(r)) return r;
     if (attempt >= HTTP_RETRY) {
@@ -143,7 +149,7 @@ function httpRequest(method, opts, attempt) {
       return r;
     }
     return delay(HTTP_RETRY_DELAY_MS * attempt).then(function () {
-      return httpRequest(method, opts, attempt + 1);
+      return httpRequest(method, path, opts, attempt + 1);
     });
   });
 }
@@ -243,7 +249,9 @@ function parseApiResponse(r) {
       currentIp: data && data.currentIp,
     };
   }
-  if (!data) return { error: "响应异常: " + String(r.body).slice(0, 80) };
+  if (!data || !(r.status >= 200 && r.status < 300) || !data.currentIp || !Array.isArray(data.whitelist)) {
+    return { error: "响应异常 HTTP " + (r.status || "未知") };
+  }
   // whitelist 元素为 {ip, slot} 对象（旧版曾是纯 IP 字符串）：记下 ip→slot 再摊平成 IP 数组
   var raw = Array.isArray(data.whitelist) ? data.whitelist : [];
   data.slotOf = {};
@@ -265,29 +273,27 @@ function parseApiResponse(r) {
 
 // 纯只读探测：GET /api/firewall/<token>（不带 /add），不改动服务端任何数据
 function fetchStatus(token) {
-  var url = API_BASE + encodeURIComponent(token);
+  var path = encodeURIComponent(token);
   var opts = {
-    url: url,
     headers: { "Content-Type": "application/json" },
   };
   if (REQUEST_TIMEOUT !== null) opts.timeout = REQUEST_TIMEOUT;
-  return httpRequest("GET", opts).then(parseApiResponse);
+  return httpRequest("GET", path, opts).then(parseApiResponse);
 }
 
 function apiCall(token, slot) {
   // token 走 URL 路径，命中 /add 即把当前出口 IP 加白；带 slot 则钉固定槽位
-  var url = API_BASE + encodeURIComponent(token) + "/add";
+  var path = encodeURIComponent(token) + "/add";
   if (slot !== null && slot !== undefined && slot !== "") {
-    url += "?slot=" + encodeURIComponent(slot);
+    path += "?slot=" + encodeURIComponent(slot);
   }
   var opts = {
-    url: url,
     headers: { "Content-Type": "application/json" },
     body: "",
   };
   if (REQUEST_TIMEOUT !== null) opts.timeout = REQUEST_TIMEOUT;
 
-  return httpRequest("POST", opts).then(parseApiResponse);
+  return httpRequest("POST", path, opts).then(parseApiResponse);
 }
 
 function ensureWhitelisted(item, index) {
