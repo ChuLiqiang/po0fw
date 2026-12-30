@@ -236,6 +236,33 @@ function readHistory(key) {
   }
 }
 
+// Loon 的只读状态必须完整可信，才能决定是否需要写入。
+function validStatus(data) {
+  function validIp(ip) {
+    if (typeof ip !== "string" || !/^\d+\.\d+\.\d+\.\d+(?:\/24)?$/.test(ip)) return false;
+    return ip.replace("/24", "").split(".").every(function (part) {
+      return Number(part) <= 255;
+    });
+  }
+  return data && !Array.isArray(data) && data.enabled === true &&
+    validIp(data.currentIp) && Array.isArray(data.whitelist) &&
+    data.whitelist.every(function (entry) {
+      if (typeof entry === "string") return validIp(entry);
+      return entry && !Array.isArray(entry) && validIp(entry.ip) &&
+        (entry.slot === null || entry.slot === undefined ||
+          ((typeof entry.slot === "number" || typeof entry.slot === "string") &&
+            /^\d+$/.test(String(entry.slot)) && Number(entry.slot) <= 4));
+    });
+}
+
+function matchesRequestedSlot(st, slot) {
+  if (!st.applied) return false;
+  if (slot === null || slot === undefined || slot === "") return true;
+  return st.whitelist.some(function (ip) {
+    return sameC24(ip, st.currentIp) && String(st.slotOf[ip]) === String(slot);
+  });
+}
+
 function parseApiResponse(r) {
   if (r.error) return { error: r.error };
   var data = null;
@@ -250,7 +277,11 @@ function parseApiResponse(r) {
       currentIp: data && data.currentIp,
     };
   }
-  if (!data || !(r.status >= 200 && r.status < 300) || !data.currentIp || !Array.isArray(data.whitelist)) {
+  var businessCode = data && data.code;
+  if (isLoon && (typeof businessCode === "number" || typeof businessCode === "string") && businessCode >= 400) {
+    return { error: "HTTP " + businessCode + ": " + (data.message || data.error || "请求被拒绝") };
+  }
+  if (!data || !(r.status >= 200 && r.status < 300) || !data.currentIp || !Array.isArray(data.whitelist) || (isLoon && !validStatus(data))) {
     return { error: "响应异常 HTTP " + (r.status || "未知") };
   }
   // whitelist 元素为 {ip, slot} 对象（旧版曾是纯 IP 字符串）：记下 ip→slot 再摊平成 IP 数组
@@ -294,7 +325,11 @@ function apiCall(token, slot) {
   };
   if (REQUEST_TIMEOUT !== null) opts.timeout = REQUEST_TIMEOUT;
 
-  return httpRequest("POST", path, opts).then(parseApiResponse);
+  return httpRequest("POST", path, opts).then(function (r) {
+    var st = parseApiResponse(r);
+    if (isLoon) st.applied = matchesRequestedSlot(st, slot);
+    return st;
+  });
 }
 
 function ensureWhitelisted(item, index) {
@@ -303,6 +338,11 @@ function ensureWhitelisted(item, index) {
   var cellular = onCellular();
   var ctx = { kvState: kvState, kvHist: kvHist, slot: item.slot };
 
+  if (item.invalidError) {
+    ctx.st = { error: item.invalidError };
+    return Promise.resolve(ctx);
+  }
+
   // 1. 先查：发只读 GET 查看当前出口 IP 是否已经在白名单
   return fetchStatus(item.token).then(function (st) {
     if (st.error) {
@@ -310,23 +350,7 @@ function ensureWhitelisted(item, index) {
       return ctx;
     }
 
-    var matchedIp = null;
-    if (st.applied && Array.isArray(st.whitelist)) {
-      for (var i = 0; i < st.whitelist.length; i++) {
-        if (sameC24(st.whitelist[i], st.currentIp)) {
-          matchedIp = st.whitelist[i];
-          break;
-        }
-      }
-    }
-
-    // 槽位匹配检查：如果指定了固定槽位，需确认当前 IP 在白名单中也钉在该槽位上
-    var slotMatches = true;
-    if (item.slot !== null && item.slot !== undefined && item.slot !== "") {
-      slotMatches = matchedIp && st.slotOf && String(st.slotOf[matchedIp]) === String(item.slot);
-    }
-
-    if (st.applied && slotMatches) {
+    if (matchesRequestedSlot(st, item.slot)) {
       // 当前出口 IP 已放行且槽位匹配，直接跳过 POST 写入
       st.alreadyWhitelisted = true;
       var hist = readHistory(kvHist);
@@ -393,8 +417,16 @@ var tokens = (getArgumentTokens() || storeRead(TOKENS_KEY) || INLINE_TOKENS || "
   .map(function (s) {
     var at = s.indexOf("@");
     if (at === -1) return { token: s, slot: null };
-    var n = parseInt(s.slice(at + 1), 10);
-    return { token: s.slice(0, at), slot: isNaN(n) ? null : n };
+    var slotRaw = s.slice(at + 1);
+    if (!isLoon) {
+      var n = parseInt(slotRaw, 10);
+      return { token: s.slice(0, at), slot: isNaN(n) ? null : n };
+    }
+    if (!/^\d+$/.test(slotRaw) || Number(slotRaw) > 4) {
+      return { token: s.slice(0, at), slot: null,
+        invalidError: "槽位号 '@" + slotRaw + "' 无效（须为 0..4）" };
+    }
+    return { token: s.slice(0, at), slot: Number(slotRaw) };
   });
 
 if (tokens.length === 0) {
